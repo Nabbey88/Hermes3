@@ -20,6 +20,7 @@ from psycopg2.extras import Json
 import msvcrt
 from web3_handler_agent import Web3AgentHandler
 from web3_handler_x import Web3SocialHandler
+import asyncio
 
 # Load environment variables from .env
 load_dotenv()
@@ -680,13 +681,13 @@ class Web3Handler:
                 if match and match.group(1):
                     token_name = match.group(1)
 
-                    for chain_name, chain_data in self.CHAIN_INFO.items():  # Fix: Use global CHAIN_INFO
+                    for chain_name, chain_data in self.CHAIN_INFO.items():
                         if chain_data.get('symbol', '').lower() == token_name.lower():
                             params['using_token'] = chain_data['symbol']
                             break
 
                     if not params['using_token']:
-                        for trusted_token in self.TOKENS:  # Fix: Use global TOKENS
+                        for trusted_token in self.TOKENS:
                             if trusted_token.lower() == token_name.lower():
                                 params['using_token'] = trusted_token
                                 break
@@ -860,7 +861,7 @@ class Web3Handler:
                 amount_out = int(float(params['amount']) * (10 ** token_decimals))
                 amounts = router.functions.getAmountsIn(
                     amount_out,
-                    [using_token_address, token_address]  # Path: ETH -> Token
+                    [using_token_address, token_address]
                 ).call()
                 
                 amount_in = amounts[0]
@@ -921,7 +922,7 @@ class Web3Handler:
 
                 eth_price = self.get_token_usd_price('ETH', params['chain'])
                 output_usd = float(amount_out_formatted) * eth_price
-                input_usd = output_usd  # Simplified for now
+                input_usd = output_usd
 
                 return {
                     'source': 'DEX',
@@ -1379,6 +1380,11 @@ class Web3Handler:
                 if len(parts) < 3:
                     raise ValueError("Token symbol required. Use: /0x twitter <token_symbol>")
                 self.handle_twitter_command(parts)
+            elif subcommand == "ta":
+                if len(parts) < 3:  # Need at least /0x ta token
+                    raise ValueError("Use: /0x ta <token/address> [chain] [timeframe]")
+                ta_args = ' '.join(parts[2:])  # Remove '/0x ta' prefix
+                self.handle_ta_command(ta_args)
             else:
                 raise ValueError("Invalid command. Use /0x followed by: buy, sell, send, gas, receive, new, forget, analyze, monitor, or twitter")
 
@@ -1988,14 +1994,24 @@ class Web3Handler:
             if chain not in self.CHAIN_INFO:
                 raise ValueError(f"Chain {chain} not supported")
 
-            address = Web3.to_checksum_address(address)
+            # Add this validation
+            try:
+                address = Web3.to_checksum_address(address)
+            except Exception as e:
+                print(Fore.RED + f"Invalid contract address format: {address}")
+                return
             
             print(Fore.CYAN + "\n" + "═" * 80)
             print(Fore.GREEN + f"Analyzing contract: {address} on {chain}")
             print(Fore.CYAN + "═" * 80 + "\n")
 
-            # Get basic contract info first
-            contract_data = self._get_contract_data(address)
+            # Add error handling for contract data
+            try:
+                contract_data = self._get_contract_data(address, chain)
+            except Exception as e:
+                print(Fore.YELLOW + f"Note: Could not fetch basic contract data: {str(e)}")
+                contract_data = None
+
             if contract_data:
                 print(Fore.CYAN + "\nBASIC TOKEN INFO")
                 print("═" * 50)
@@ -2004,8 +2020,8 @@ class Web3Handler:
                     ['Token Name', contract_data.get('name', 'N/A')],
                     ['Token Symbol', contract_data.get('symbol', 'N/A')],
                     ['Contract Type', contract_data.get('contract_type', 'ERC20')],
-                    ['Total Supply', contract_data.get('total_supply', 'N/A')],  # Already formatted in _get_contract_data
-                    ['Circulating Supply', contract_data.get('circulating_supply', 'N/A')],  # Already formatted in _get_contract_data
+                    ['Total Supply', contract_data.get('total_supply', 'N/A')],
+                    ['Circulating Supply', contract_data.get('circulating_supply', 'N/A')],
                     ['Decimals', str(contract_data.get('decimals', 'N/A'))],
                     ['Website', contract_data.get('website', 'N/A')],
                     ['Contract Verified', '✅ Yes' if contract_data.get('is_verified') else '❌ No'],
@@ -2016,12 +2032,15 @@ class Web3Handler:
                 ]
                 print(create_table(basic_info, tablefmt='simple'))
 
-            # Get basic token info from DexScreener
-            dex_data = self._get_dexscreener_data(address)
-            if dex_data:
-                self._display_market_metrics(dex_data)
-                self._display_trading_metrics(dex_data)
-                self._display_liquidity_info(dex_data)
+            # Add error handling for DexScreener data
+            try:
+                dex_data = self._get_dexscreener_data(address)
+                if dex_data:
+                    self._display_market_metrics(dex_data)
+                    self._display_trading_metrics(dex_data)
+                    self._display_liquidity_info(dex_data)
+            except Exception as e:
+                print(Fore.YELLOW + f"Note: Could not fetch market data: {str(e)}")
 
             # Ask user if they want to see security and audit report
             proceed = input(Fore.YELLOW + "\nWould you like to see the security and audit report? (Y/N): ").lower()
@@ -2036,6 +2055,8 @@ class Web3Handler:
                     print(Fore.YELLOW + f"Warning: Error in security analysis: {str(e)}")
                     self._display_security_analysis(None)
 
+                # Temporarily disable QuickIntel audit check due to API issues
+                """
                 try:
                     # Get audit info from QuickIntel
                     audit_data = self._get_audit_data(address, chain)
@@ -2043,6 +2064,11 @@ class Web3Handler:
                 except Exception as e:
                     print(Fore.YELLOW + f"Warning: Error in audit analysis: {str(e)}")
                     self._display_audit_info(None)
+                """
+                # Display placeholder for audit info
+                print(Fore.CYAN + "\nAUDIT INFORMATION")
+                print("═" * 50)
+                print("Audit check temporarily disabled")
 
         except Exception as e:
             print(Fore.RED + f"Error analyzing contract: {str(e)}")
@@ -2061,101 +2087,252 @@ class Web3Handler:
             print(Fore.YELLOW + f"Warning: Could not fetch DEX data: {str(e)}")
             return None
 
-    def _get_contract_data(self, address: str) -> Optional[Dict]:
-        """Fetch comprehensive contract data from BaseScan"""
+    def _get_contract_data(self, address: str, chain: str = None) -> Optional[Dict]:
+        """Fetch comprehensive contract data from blockchain explorer"""
         try:
-            if 'Base' not in self.CHAIN_INFO:
-                print(Fore.YELLOW + "Warning: Base chain info not found")
-                return None
+            # If chain specified, try that first
+            if chain and chain in self.CHAIN_INFO:
+                chain_info = self.CHAIN_INFO[chain]
+                api_url = chain_info.get('explorer_api')
+                api_key = chain_info.get('explorer_api_key')
+                explorer_url = chain_info.get('explorer_url')
+                rpc_url = chain_info.get('rpc_url')
                 
-            api_url = self.CHAIN_INFO['Base'].get('explorer_api')
-            api_key = self.CHAIN_INFO['Base'].get('explorer_api_key')
-            explorer_url = self.CHAIN_INFO['Base'].get('explorer_url')
-            
-            if not api_url or not api_key:
-                print(Fore.YELLOW + "Warning: Missing BaseScan API URL or key")
-                return None
+                if api_url and api_key and rpc_url:
+                    try:
+                        # Get contract source code and verification status
+                        params = {
+                            'module': 'contract',
+                            'action': 'getsourcecode',
+                            'address': address,
+                            'apikey': api_key
+                        }
+                        
+                        response = requests.get(api_url, params=params)
+                        contract_info = response.json()['result'][0] if response.status_code == 200 and response.json()['status'] == '1' else {}
 
-            # Get contract source code and verification status
-            params = {
-                'module': 'contract',
-                'action': 'getsourcecode',
-                'address': address,
-                'apikey': api_key
-            }
-            
-            response = requests.get(api_url, params=params)
-            contract_info = response.json()['result'][0] if response.status_code == 200 and response.json()['status'] == '1' else {}
+                        # Get contract creation info
+                        txn_params = {
+                            'module': 'account',
+                            'action': 'txlist',
+                            'address': address,
+                            'startblock': '0',
+                            'endblock': '99999999',
+                            'page': '1',
+                            'offset': '1',
+                            'sort': 'asc',
+                            'apikey': api_key
+                        }
+                        
+                        txn_response = requests.get(api_url, params=txn_params)
+                        txn_data = txn_response.json()
+                        creation_tx = None
+                        creation_date = None
+                        if txn_data.get('status') == '1' and txn_data.get('result'):
+                            first_tx = txn_data['result'][0]
+                            creation_tx = first_tx['hash']
+                            creation_date = datetime.fromtimestamp(int(first_tx['timeStamp'])).strftime('%Y-%m-%d')
 
-            # Get contract creation info
-            txn_params = {
-                'module': 'account',
-                'action': 'txlist',
-                'address': address,
-                'startblock': '0',
-                'endblock': '99999999',
-                'page': '1',
-                'offset': '1',
-                'sort': 'asc',
-                'apikey': api_key
-            }
-            
-            txn_response = requests.get(api_url, params=txn_params)
-            txn_data = txn_response.json()
-            creation_tx = None
-            creation_date = None
-            if txn_data.get('status') == '1' and txn_data.get('result'):
-                first_tx = txn_data['result'][0]
-                creation_tx = first_tx['hash']
-                creation_date = datetime.fromtimestamp(int(first_tx['timeStamp'])).strftime('%Y-%m-%d')
+                        # Get token info directly from contract
+                        web3 = Web3(Web3.HTTPProvider(rpc_url))
+                        
+                        # Try to get ABI, fallback to basic ERC20 ABI if not available
+                        contract_abi = None
+                        try:
+                            if contract_info.get('ABI') and contract_info['ABI'] != 'Contract source code not verified':
+                                contract_abi = json.loads(contract_info['ABI'])
+                        except:
+                            pass
+                        
+                        if not contract_abi:
+                            contract_abi = TOKEN_ABI  # Fallback to basic ERC20 ABI
 
-            # Get token info directly from contract
-            web3 = Web3(Web3.HTTPProvider(self.CHAIN_INFO['Base']['rpc_url']))
-            contract = web3.eth.contract(
-                address=Web3.to_checksum_address(address),
-                abi=json.loads(contract_info['ABI']) if contract_info.get('ABI') and contract_info['ABI'] != 'Contract source code not verified' else TOKEN_ABI
-            )
+                        try:
+                            contract = web3.eth.contract(
+                                address=Web3.to_checksum_address(address),
+                                abi=contract_abi
+                            )
 
-            name = contract.functions.name().call()
-            symbol = contract.functions.symbol().call()
-            decimals = contract.functions.decimals().call()
-            
-            # Get raw numbers first
-            total_supply_raw = contract.functions.totalSupply().call()
-            total_supply_number = total_supply_raw / (10 ** decimals)
-            
-            # Calculate circulating supply
-            excluded_addresses = [
-                '0x000000000000000000000000000000000000dead',
-                '0x0000000000000000000000000000000000000000'
-            ]
-            circulating_supply_number = total_supply_number
-            for excluded in excluded_addresses:
-                try:
-                    balance = contract.functions.balanceOf(Web3.to_checksum_address(excluded)).call() / (10 ** decimals)
-                    circulating_supply_number -= balance
-                except:
+                            # Try to get basic token info
+                            try:
+                                name = contract.functions.name().call()
+                                symbol = contract.functions.symbol().call()
+                                decimals = contract.functions.decimals().call()
+                                
+                                # Get raw numbers first
+                                total_supply_raw = contract.functions.totalSupply().call()
+                                total_supply_number = total_supply_raw / (10 ** decimals)
+                                
+                                # Calculate circulating supply
+                                excluded_addresses = [
+                                    '0x000000000000000000000000000000000000dead',
+                                    '0x0000000000000000000000000000000000000000'
+                                ]
+                                circulating_supply_number = total_supply_number
+                                for excluded in excluded_addresses:
+                                    try:
+                                        balance = contract.functions.balanceOf(Web3.to_checksum_address(excluded)).call() / (10 ** decimals)
+                                        circulating_supply_number -= balance
+                                    except:
+                                        continue
+
+                                # Format numbers AFTER all calculations are done
+                                total_supply_formatted = f"{self._format_number(total_supply_number)} {symbol}"
+                                circulating_supply_formatted = f"{self._format_number(circulating_supply_number)} {symbol}"
+
+                                return {
+                                    'name': name,
+                                    'symbol': symbol,
+                                    'contract_type': 'ERC20',
+                                    'total_supply': total_supply_formatted,
+                                    'circulating_supply': circulating_supply_formatted,
+                                    'decimals': decimals,
+                                    'website': contract_info.get('Website', 'N/A'),
+                                    'is_verified': bool(int(contract_info.get('IsVerified', '0'))),
+                                    'compiler_version': contract_info.get('CompilerVersion', 'N/A'),
+                                    'is_proxy': bool(contract_info.get('Proxy', '0') == '1'),
+                                    'implementation_address': contract_info.get('Implementation', 'N/A'),
+                                    'creation_date': creation_date or 'N/A',
+                                    'creation_tx': f"{creation_tx}\n{explorer_url}/tx/{creation_tx}" if creation_tx else 'N/A'
+                                }
+                            except Exception as e:
+                                #print(Fore.YELLOW + f"Note: Could not read token info: {str(e)}")
+                                pass
+
+                        except Exception as contract_e:
+                            print(Fore.YELLOW + f"Note: Contract interaction failed: {str(contract_e)}")
+
+                    except Exception as chain_e:
+                        print(Fore.YELLOW + f"Note: Chain {chain} check failed: {str(chain_e)}")
+
+            # Try to get chain info for all supported chains (fallback)
+            for chain_name, chain_info in self.CHAIN_INFO.items():
+                if chain and chain_name == chain:  # Skip if we already tried this chain
+                    continue
+                    
+                api_url = chain_info.get('explorer_api')
+                api_key = chain_info.get('explorer_api_key')
+                explorer_url = chain_info.get('explorer_url')
+                rpc_url = chain_info.get('rpc_url')
+                
+                if not api_url or not api_key or not rpc_url:
                     continue
 
-            # Format numbers AFTER all calculations are done
-            total_supply_formatted = f"{self._format_number(total_supply_number)} {symbol}"
-            circulating_supply_formatted = f"{self._format_number(circulating_supply_number)} {symbol}"
+                # Get contract source code and verification status
+                params = {
+                    'module': 'contract',
+                    'action': 'getsourcecode',
+                    'address': address,
+                    'apikey': api_key
+                }
+                
+                try:
+                    response = requests.get(api_url, params=params)
+                    contract_info = response.json()['result'][0] if response.status_code == 200 and response.json()['status'] == '1' else {}
 
-            return {
-                'name': name,
-                'symbol': symbol,
-                'contract_type': 'ERC20',
-                'total_supply': total_supply_formatted,
-                'circulating_supply': circulating_supply_formatted,
-                'decimals': decimals,
-                'website': contract_info.get('Website', 'N/A'),
-                'is_verified': bool(int(contract_info.get('IsVerified', '0'))),
-                'compiler_version': contract_info.get('CompilerVersion', 'N/A'),
-                'is_proxy': bool(contract_info.get('Proxy', '0') == '1'),
-                'implementation_address': contract_info.get('Implementation', 'N/A'),
-                'creation_date': creation_date or 'N/A',
-                'creation_tx': f"{creation_tx}\n{explorer_url}/tx/{creation_tx}" if creation_tx else 'N/A'
-            }
+                    # Get contract creation info
+                    txn_params = {
+                        'module': 'account',
+                        'action': 'txlist',
+                        'address': address,
+                        'startblock': '0',
+                        'endblock': '99999999',
+                        'page': '1',
+                        'offset': '1',
+                        'sort': 'asc',
+                        'apikey': api_key
+                    }
+                    
+                    txn_response = requests.get(api_url, params=txn_params)
+                    txn_data = txn_response.json()
+                    creation_tx = None
+                    creation_date = None
+                    if txn_data.get('status') == '1' and txn_data.get('result'):
+                        first_tx = txn_data['result'][0]
+                        creation_tx = first_tx['hash']
+                        creation_date = datetime.fromtimestamp(int(first_tx['timeStamp'])).strftime('%Y-%m-%d')
+
+                    # Get token info directly from contract
+                    web3 = Web3(Web3.HTTPProvider(rpc_url))
+                    
+                    # Try to get ABI, fallback to basic ERC20 ABI if not available
+                    contract_abi = None
+                    try:
+                        if contract_info.get('ABI') and contract_info['ABI'] != 'Contract source code not verified':
+                            contract_abi = json.loads(contract_info['ABI'])
+                    except:
+                        pass
+                    
+                    if not contract_abi:
+                        contract_abi = TOKEN_ABI  # Fallback to basic ERC20 ABI
+
+                    try:
+                        contract = web3.eth.contract(
+                            address=Web3.to_checksum_address(address),
+                            abi=contract_abi
+                        )
+
+                        # Try to get basic token info
+                        try:
+                            name = contract.functions.name().call()
+                            symbol = contract.functions.symbol().call()
+                            decimals = contract.functions.decimals().call()
+                            
+                            # Get raw numbers first
+                            total_supply_raw = contract.functions.totalSupply().call()
+                            total_supply_number = total_supply_raw / (10 ** decimals)
+                            
+                            # Calculate circulating supply
+                            excluded_addresses = [
+                                '0x000000000000000000000000000000000000dead',
+                                '0x0000000000000000000000000000000000000000'
+                            ]
+                            circulating_supply_number = total_supply_number
+                            for excluded in excluded_addresses:
+                                try:
+                                    balance = contract.functions.balanceOf(Web3.to_checksum_address(excluded)).call() / (10 ** decimals)
+                                    circulating_supply_number -= balance
+                                except:
+                                    continue
+
+                            # Format numbers AFTER all calculations are done
+                            total_supply_formatted = f"{self._format_number(total_supply_number)} {symbol}"
+                            circulating_supply_formatted = f"{self._format_number(circulating_supply_number)} {symbol}"
+
+                            return {
+                                'name': name,
+                                'symbol': symbol,
+                                'contract_type': 'ERC20',
+                                'total_supply': total_supply_formatted,
+                                'circulating_supply': circulating_supply_formatted,
+                                'decimals': decimals,
+                                'website': contract_info.get('Website', 'N/A'),
+                                'is_verified': bool(int(contract_info.get('IsVerified', '0'))),
+                                'compiler_version': contract_info.get('CompilerVersion', 'N/A'),
+                                'is_proxy': bool(contract_info.get('Proxy', '0') == '1'),
+                                'implementation_address': contract_info.get('Implementation', 'N/A'),
+                                'creation_date': creation_date or 'N/A',
+                                'creation_tx': f"{creation_tx}\n{explorer_url}/tx/{creation_tx}" if creation_tx else 'N/A'
+                            }
+                        except Exception as e:
+                            # If we can't get token info, this might not be an ERC20 contract
+                            #print(Fore.YELLOW + f"Note: Could not read token info: {str(e)}")
+                            # Add continue here to try fallback
+                            continue
+
+                    except Exception as contract_e:
+                        print(Fore.YELLOW + f"Note: Contract interaction failed: {str(contract_e)}")
+                        # Add continue here to try fallback
+                        continue
+
+                except Exception as chain_e:
+                    print(Fore.YELLOW + f"Note: Chain {chain_name} check failed: {str(chain_e)}")
+                    # Add continue here to try fallback
+                    continue
+
+            # If we get here, we couldn't get data from any chain
+            #print(Fore.YELLOW + "Warning: Could not fetch contract data from any chain")
+            return None
 
         except Exception as e:
             print(Fore.RED + f"Error analyzing contract: {str(e)}")
@@ -2166,11 +2343,17 @@ class Web3Handler:
         try:
             chain_id = str(self.CHAIN_INFO[chain]['chain_id'])
             token = Token(access_token=None)
-            response = token.token_security(
-                chain_id=chain_id,
-                addresses=[address],
-                **{"_request_timeout": 10}
-            )
+            
+            # Add timeout handling
+            try:
+                response = token.token_security(
+                    chain_id=chain_id,
+                    addresses=[address],
+                    **{"_request_timeout": 10}
+                )
+            except Exception as e:
+                print(Fore.YELLOW + f"Warning: Security API request failed: {str(e)}")
+                return None
 
             if hasattr(response, 'result'):
                 raw_data = response.result
@@ -2183,15 +2366,35 @@ class Web3Handler:
                 else:
                     return None
 
-                # Get token decimals for proper balance calculation
-                decimals = int(data.decimals if hasattr(data, 'decimals') else 18)
-                total_supply = float(data.total_supply) / (10 ** decimals) if hasattr(data, 'total_supply') else 0
+                # Add safe conversion for decimals and total supply
+                try:
+                    decimals = int(data.decimals if hasattr(data, 'decimals') else 18)
+                except (ValueError, TypeError):
+                    decimals = 18
 
-                # Map all GoPlus security data with direct attribute access
+                try:
+                    total_supply = float(data.total_supply) / (10 ** decimals) if hasattr(data, 'total_supply') and data.total_supply is not None else 0
+                except (ValueError, TypeError):
+                    total_supply = 0
+
+                # Add safe conversion for numeric values
+                def safe_float(value):
+                    try:
+                        return float(value) if value is not None else 0.0
+                    except (ValueError, TypeError):
+                        return 0.0
+
+                def safe_int(value):
+                    try:
+                        return int(value) if value is not None else 0
+                    except (ValueError, TypeError):
+                        return 0
+
+                # Update security data with safe conversions
                 security_data = {
                     'ownership_renounced': bool(data.owner_address == '0x0000000000000000000000000000000000000000' if hasattr(data, 'owner_address') else False),
-                    'buy_tax': float(data.buy_tax if hasattr(data, 'buy_tax') else 0),
-                    'sell_tax': float(data.sell_tax if hasattr(data, 'sell_tax') else 0),
+                    'buy_tax': safe_float(data.buy_tax if hasattr(data, 'buy_tax') else 0),
+                    'sell_tax': safe_float(data.sell_tax if hasattr(data, 'sell_tax') else 0),
                     'tax_modifiable': bool(data.tax_modifiable if hasattr(data, 'tax_modifiable') else False),
                     'external_call': bool(data.external_call if hasattr(data, 'external_call') else False),
                     'hidden_owner': bool(data.hidden_owner if hasattr(data, 'hidden_owner') else False),
@@ -2206,12 +2409,12 @@ class Web3Handler:
                     'is_blacklisted': bool(data.is_blacklisted if hasattr(data, 'is_blacklisted') else False),
                     'is_whitelisted': bool(data.is_whitelisted if hasattr(data, 'is_whitelisted') else False),
                     'is_anti_whale': bool(data.is_anti_whale if hasattr(data, 'is_anti_whale') else False),
-                    'holder_count': int(data.holder_count if hasattr(data, 'holder_count') else 0),
-                    'lp_holder_count': int(data.lp_holder_count if hasattr(data, 'lp_holder_count') else 0),
+                    'holder_count': safe_int(data.holder_count if hasattr(data, 'holder_count') else 0),
+                    'lp_holder_count': safe_int(data.lp_holder_count if hasattr(data, 'lp_holder_count') else 0),
                     'creator_address': data.creator_address if hasattr(data, 'creator_address') else None,
-                    'creator_balance': float(data.creator_balance) / (10 ** decimals) if hasattr(data, 'creator_balance') else None,
+                    'creator_balance': safe_float(data.creator_balance) / (10 ** decimals) if hasattr(data, 'creator_balance') else 0,
                     'owner_address': data.owner_address if hasattr(data, 'owner_address') else None,
-                    'owner_balance': float(data.owner_balance) / (10 ** decimals) if hasattr(data, 'owner_balance') else None,
+                    'owner_balance': safe_float(data.owner_balance) / (10 ** decimals) if hasattr(data, 'owner_balance') else 0,
                     'total_supply': total_supply,
                     'decimals': decimals,
                     'chain': chain
@@ -2267,7 +2470,7 @@ class Web3Handler:
                     if balance_response.status_code == 200:
                         balance_data = balance_response.json()
                         if balance_data['status'] == '1':
-                            balance = int(balance_data['result']) / (10 ** 18)  # Assuming 18 decimals
+                            balance = int(balance_data['result']) / (10 ** 18)
                             return {
                                 'creator_address': creator,
                                 'creator_balance': balance
@@ -3247,6 +3450,15 @@ class Web3Handler:
                 "format": "/0x twitter <token_symbol>",
                 "description": "Analyze social media sentiment and price correlation",
                 "example": "/0x twitter $DEGEN"
+            },
+            "ta": {
+                "description": "Technical analysis for tokens",
+                "format": "/0x ta <token> <chain> [timeframe]",
+                "examples": [
+                    "/0x ta DEGEN Base 24h",
+                    "/0x ta DEGEN Base 7d"
+                ],
+                "keywords": ["technical analysis", "ta", "chart"]
             }
         }
 
@@ -3263,6 +3475,48 @@ class Web3Handler:
             print(Fore.RED + "Error loading known users: kun.py not found or import failed." + Style.RESET_ALL)
         except Exception as e:
             print(Fore.RED + f"Error loading known users from kun.py: {e}" + Style.RESET_ALL)
+
+    def handle_ta_command(self, command: str) -> None:
+        """Handle technical analysis commands"""
+        try:
+            parts = command.split()
+            if len(parts) < 2:
+                print("Use: /0x ta <token/address> [chain] [timeframe]")
+                return
+                
+            # Get token/address and chain
+            token = parts[0]  # Could be address or token name
+            chain = parts[1].capitalize() if len(parts) > 1 else 'Base'
+            timeframe = parts[2] if len(parts) > 2 else '24h'
+            
+            # If token is a name, get its address from TOKENS
+            if not token.startswith('0x'):
+                token_name = token.capitalize()
+                if token_name in self.TOKENS:
+                    token = self.TOKENS[token_name].get(chain, self.TOKENS[token_name].get('Base'))
+                    if not token:
+                        print(f"Token {token_name} not found for chain {chain}")
+                        return
+                else:
+                    print(f"Token {token_name} not found in known tokens")
+                    return
+            
+            # Validate chain
+            if chain not in self.CHAIN_INFO:
+                print(f"Chain {chain} not supported")
+                return
+                
+            # Initialize TA handler if needed
+            if not hasattr(self, 'ta_handler'):
+                from web3_handler_ta import TechnicalAnalysisHandler
+                self.ta_handler = TechnicalAnalysisHandler(self)
+                
+            # Handle async properly using asyncio.run()
+            import asyncio
+            asyncio.run(self.ta_handler.analyze_token(token, chain, timeframe))
+                
+        except Exception as e:
+            print(f"Error handling TA command: {e}")
 
 def main():
     """Main test loop for the Web3 AI Agent functionality."""
@@ -3291,6 +3545,12 @@ def main():
     print("    - Currently supported chains: Base")
     print("    - Example: /0x analyze 0x4ed4e862860bed51a9570b96d89af5e1b0efefed base")
     
+    print("\n  /0x ta <token> <chain> [timeframe]")
+    print("    - Performs technical analysis on token")
+    print("    - Timeframe options: 1h, 4h, 12h, 24h, 7d, 30d (default: 24h)")
+    print("    - Example: /0x ta DEGEN Base")
+    print("    - Example: /0x ta DEGEN Base 7d")
+    
     print("\nMonitoring commands:")
     print("\n  /0x monitor <contract_address> <chain> [metrics]")
     print("    - Monitors token metrics in real-time")
@@ -3310,17 +3570,17 @@ def main():
     print("    - Example: /0x history 0x4ed4e862860bed51a9570b96d89af5e1b0efefed base")
     print("    - Example: /0x history 0x4ed4e862860bed51a9570b96d89af5e1b0efefed base volume 30")
     
-    print("\nConfiguration commands:")
-    print("\n  /0x new chain")
-    print("  /0x new token")
-    print("  /0x forget chain <name>")
-    print("  /0x forget token <name>")
-
     print("\nSocial commands:")
     print("\n  /0x twitter <token_symbol>")
     print("    - Analyzes social media sentiment and price correlation")
     print("    - Example: /0x twitter $DEGEN")
     print("    - Example: /0x twitter USDC")
+
+    print("\nConfiguration commands:")
+    print("\n  /0x new chain")
+    print("  /0x new token")
+    print("  /0x forget chain <name>")
+    print("  /0x forget token <name>")
 
     print(Fore.LIGHTCYAN_EX + "═" * 80)
 
@@ -3348,7 +3608,7 @@ def main():
             if command.startswith('/0x'):
                 handler.handle_0x_command(command, False, False, None)
             else:
-                print(Fore.RED + "Invalid command. Use /0x followed by: chat, buy, sell, send, gas, receive, analyze, monitor, or twitter")
+                print(Fore.RED + "Invalid command. Use /0x followed by: chat, buy, sell, send, gas, receive, analyze, ta, monitor, or twitter")
 
         except KeyboardInterrupt:
             print(f"\n{Fore.LIGHTGREEN_EX}[SYSTEM] Exiting Web3 Transaction Interface...{Style.RESET_ALL}")

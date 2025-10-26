@@ -25,7 +25,7 @@ class Web3AgentHandler:
                 
             try:
                 # Configure Gemini model
-                model = genai.GenerativeModel('gemini-1.5-flash')
+                model = genai.GenerativeModel('gemini-2.5-flash')
                 chat = model.start_chat(history=[])
                 
                 # Initialize with system prompt
@@ -36,21 +36,19 @@ class Web3AgentHandler:
                     print("═" * 50)
                     print(Style.RESET_ALL + "Type 'exit' to end the chat")
                     print("═" * 50 + "\n")
-                    print(Fore.BLUE + "H3: Hey! I'm Hermes3, your interactive Web3 companion. How can I help you today?" + Style.RESET_ALL)
+                    print(Fore.BLUE + "H3: Hello! I'm H3, your Web3 assistant. How can I help you today?" + Style.RESET_ALL)
                 except Exception as e:
                     if "503" in str(e):
                         print(Fore.RED + "\nGoogle API service temporarily unavailable.")
-                        print("This appears to be a temporary Google service issue.")
                         print("Please try again in a few minutes." + Style.RESET_ALL)
                     else:
                         print(Fore.RED + f"\nError initializing chat: {str(e)}")
-                        if hasattr(e, 'status_code'):
-                            print(f"Status code: {e.status_code}")
                     return
                 
                 # Interactive chat loop
                 while True:
                     user_input = input(Fore.GREEN + "You: " + Style.RESET_ALL)
+                    print()  # Add newline after user input
                     
                     if user_input.lower() in ['exit', 'quit', 'q']:
                         print(Fore.CYAN + "\nEnding chat session...")
@@ -60,37 +58,37 @@ class Web3AgentHandler:
                         continue
 
                     try:
-                        # Check for confirmation FIRST
-                        if hasattr(self, '_last_prepared_command'):
-                            if user_input.lower().strip() in ['yes', 'y', 'confirm', 'ok', 'sure', 'execute', 'go', 'do it', 'do it now', 'do it now', 'yh', 'yep', 'yup', 'yeah']:
-                                # Execute command directly, don't send to agent
-                                self.web3_handler.handle_0x_command(self._last_prepared_command)
+                        # First check if this is a confirmation
+                        if user_input.lower() in ['yes', 'y', 'confirm', 'ok', 'sure', 'execute', 'go', 'do it', 'yh', 'yep', 'yup', 'yeah']:
+                            if hasattr(self, '_last_prepared_command'):
+                                command = self._last_prepared_command
+                                
+                                # Handle TA commands differently
+                                if 'ta' in command:
+                                    ta_command = ' '.join(command.split()[2:])  # Skip both '/0x' and 'ta'
+                                    self.web3_handler.handle_ta_command(ta_command)
+                                else:
+                                    self.web3_handler.handle_0x_command(command)
+                                
                                 delattr(self, '_last_prepared_command')
-                                continue  # Skip agent response!
+                                continue
                         
-                        # Only get agent response if not a confirmation
+                        # Get agent response
                         response = chat.send_message(user_input)
-                        print(Fore.BLUE + f"H3: {response.text}" + Style.RESET_ALL)
                         
-                        # Extract command if present
-                        if any(action in response.text.lower() for action in 
-                              ['send', 'buy', 'sell', 'monitor', 'analyze', 'gas', 'history', 'new', 'forget']):
-                            self._handle_potential_action(response.text)
+                        # Check for potential actions in the response
+                        self._handle_potential_action(response.text)
+                        
+                        # Only print the AI response if no command was handled
+                        if not hasattr(self, '_last_prepared_command'):
+                            print(Fore.BLUE + f"H3: {response.text}" + Style.RESET_ALL)
                         
                     except Exception as e:
-                        if "503" in str(e):
-                            print(Fore.RED + "\nGoogle API service temporarily unavailable.")
-                            print("Please try again in a few minutes." + Style.RESET_ALL)
-                        else:
-                            print(Fore.RED + f"Error getting response: {str(e)}" + Style.RESET_ALL)
-                            if hasattr(e, 'status_code'):
-                                print(f"Status code: {e.status_code}")
-                        break
+                        print(Fore.RED + f"Error: {str(e)}" + Style.RESET_ALL)
+                        continue
 
             except Exception as e:
                 print(Fore.RED + f"Error setting up chat: {str(e)}" + Style.RESET_ALL)
-                if hasattr(e, 'status_code'):
-                    print(f"Status code: {e.status_code}")
 
         except Exception as e:
             print(Fore.RED + f"General error: {str(e)}" + Style.RESET_ALL)
@@ -99,10 +97,10 @@ class Web3AgentHandler:
         """Create focused system prompt for the Web3 assistant"""
         available_tokens = {token: list(addresses.keys()) 
                            for token, addresses in self.web3_handler.TOKENS.items()}
-        available_chains = {chain: info['symbol'] 
+        available_chains = {chain: info['symbol']
                            for chain, info in self.web3_handler.CHAIN_INFO.items()}
 
-        system_prompt = f"""You are H3, a blockchain operations assistant focused on helping users with transactions and analytics. You are working for ARPA Corp. Specifically for ARPA Hellenic Logical Systems and your goal is to help newbies and crypto veterans better understand and nanvigate blockchain in a seamless manner.
+        system_prompt = f"""You are H3, a blockchain operations assistant focused on helping users with transactions and analytics. You are working for H3 and your goal is to help newbies and crypto veterans better understand and nanvigate blockchain in a seamless manner.
 
 Core Capabilities:
 1. Send tokens between addresses
@@ -174,6 +172,16 @@ You: "I'll help you remove the DEGEN token configuration. {{'command': 'forget_t
 User: "remove base chain"
 You: "I'll help you remove the Base chain configuration. {{'command': 'forget_chain', 'name': 'Base'}}"
 
+9. Technical Analysis:
+User: "analyze degen technical indicators"
+You: "I'll perform technical analysis on DEGEN. {{'command': 'ta', 'token': 'DEGEN', 'chain': 'Base', 'timeframe': '24h'}}"
+
+User: "show ta for degen on 7d timeframe"
+You: "I'll analyze DEGEN's technical indicators over 7 days. {{'command': 'ta', 'token': 'DEGEN', 'chain': 'Base', 'timeframe': '7d'}}"
+
+User: "get ta for degen"
+You: "I'll perform technical analysis on DEGEN. {{'command': 'ta', 'token': 'DEGEN', 'chain': 'Base'}}"
+
 CRITICAL RULES:
 1. ALWAYS include the formatted command in {{''}} format
 2. NEVER try to simulate results or execute transactions yourself
@@ -185,12 +193,15 @@ CRITICAL RULES:
 8. For live monitoring, use threshold of 1000 USD if not specified
 9. Always include contract addresses in responses for monitor and analyze commands
 10. Monitor and Analyze are two different commands, do not mix them up
+11. TA and Analyze are two different commands, do not mix them up, TA is for technical analysis and Analyze is for general contract analysis and security analysis
 11. Monitor without live or specified metrics just triggers /0x monittor <contract> <chain>
 12. Analyze triggers /0x analyze <contract> <chain>
+13. Technical or TA triggers /0x ta <token> <chain> [timeframe]
 13. Configuration commands require confirmation before execution
 14. History command requires at least contract and chain parameters
 15. For new token/chain commands, do NOT ask for details - just trigger the command
 16. The system will handle collecting configuration details through its own interactive form
+17. Remember previous user inputs and use them for seamless integration of commands
 
 Example Parameter Collection:
 User: "send 10 degen"
@@ -199,7 +210,8 @@ User: "ross"
 You: "Gotya. I'll send 10 DEGEN to Ross on Base then. {{'chain': 'Base', 'amount': '10', 'token': 'DEGEN', 'to': 'Ross'}}"
 
 Token Addresses:
-{json.dumps({token: addresses['Base'] for token, addresses in self.web3_handler.TOKENS.items()}, indent=2)}"""
+{json.dumps({token: addresses['Base'] for token, addresses in self.web3_handler.TOKENS.items()}, indent=2)}
+"""
 
         return system_prompt
 
@@ -254,7 +266,7 @@ Token Addresses:
                     return
 
             # Extract formatted parameters if present
-            if "{'" in response or "{{'" in response:  # Simplified pattern matching
+            if "{'" in response or "{{'" in response:
                 params_match = re.search(r"\{.*?\}", response)
                 if params_match:
                     params_str = params_match.group().replace("'", '"')
@@ -265,7 +277,23 @@ Token Addresses:
                         
                         # Configuration commands in JSON format
                         if 'command' in params:
-                            if params['command'] == 'new_token':
+                            if params['command'] == 'ta':
+                                action = 'ta'
+                                # Check if it's a raw address or token name
+                                address_match = re.search(r'0x[a-fA-F0-9]{40}', response)
+                                chain = next((c for c in self.web3_handler.CHAIN_INFO.keys() 
+                                            if c.lower() in response.lower()), 'Base')
+                                
+                                if address_match:
+                                    token = address_match.group(0)  # Use address directly
+                                else:
+                                    token = params.get('token')  # Get token from params
+                                
+                                if token:
+                                    command = f"/0x ta {token} {chain}"  # Chain is validated later
+                                    timeframe = params.get('timeframe', '24h')
+                                    command += f" {timeframe}"
+                            elif params['command'] == 'new_token':
                                 action = 'new_token'
                                 command = "/0x new token"
                             elif params['command'] == 'new_chain':
@@ -292,6 +320,9 @@ Token Addresses:
                         elif 'contract' in params and 'metrics' in params:
                             action = 'monitor'
                             command = f"/0x monitor {params['contract']} {params['chain']} {params['metrics']}"
+                        elif 'contract' in params and 'chain' in params and not 'analyze' in response.lower():
+                            action = 'monitor'
+                            command = f"/0x monitor {params['contract']} {params['chain']}"
                         
                         # Then analyze (separate from monitor)
                         elif 'contract' in params and 'chain' in params and 'analyze' in response.lower():
@@ -334,20 +365,21 @@ Token Addresses:
                         print(Fore.RED + f"Error parsing command parameters: {str(e)}" + Style.RESET_ALL)
                         return
 
-            # Fallback to natural language parsing for other commands
+            # Single action_keywords dictionary
             action_keywords = {
-                'analyze': ['analyze', 'check', 'investigate'],
-                'monitor': ['monitor', 'track', 'watch'],
-                'buy': ['buy', 'purchase', 'swap for'],
-                'sell': ['sell', 'swap', 'exchange'],
-                'send': ['send', 'transfer', 'pay'],
-                'gas': ['gas', 'fee'],
-                'history': ['history', 'historical', 'past'],
-                'forget_token': ['forget token', 'remove token', 'delete token'],
-                'forget_chain': ['forget chain', 'remove chain', 'delete chain']
+                'ta': ['technical analysis', 'ta', 'technical indicators', 'do a technical'],
+                'analyze': ['security check', 'investigate', 'security analysis', 'security audit', 'basic check', 'basic analysis'],
+                'monitor': ['monitor', 'track', 'watch', 'check for', 'check'],
+                'buy': ['buy', 'purchase', 'swap for', 'get', 'grab', 'snipe'],
+                'sell': ['sell', 'swap', 'exchange', 'dump', 'offload'],
+                'send': ['send', 'transfer', 'pay', 'tip',],
+                'gas': ['gas', 'fee', 'fuel', 'gas fee', 'gas price', 'gas cost'],
+                'history': ['history', 'historical', 'past', 'track history', 'track history of'],
+                'forget_token': ['forget token', 'remove token', 'delete token', 'forget', 'remove', 'delete'],
+                'forget_chain': ['forget chain', 'remove chain', 'delete chain'],
             }
 
-            # Detect action from keywords
+            # Single detection block for all actions
             detected_action = None
             for action, keywords in action_keywords.items():
                 if any(keyword in response.lower() for keyword in keywords):
@@ -370,6 +402,16 @@ Token Addresses:
         try:
             response_lower = response.lower()
             
+            if action == 'ta':
+                # Check for either a token address or known token name
+                has_token = bool(re.search(r'0x[a-fA-F0-9]{40}', response)) or \
+                           any(token.lower() in response_lower 
+                               for token in self.web3_handler.TOKENS.keys())
+                # Chain is optional (defaults to Base)
+                has_chain = any(chain.lower() in response_lower 
+                              for chain in self.web3_handler.CHAIN_INFO.keys())
+                return has_token  # Only token is required, chain defaults to Base
+
             if action == 'analyze':
                 # Need contract address (0x...) or token name, and chain name
                 has_contract = bool(re.search(r'0x[a-fA-F0-9]{40}', response)) or \
@@ -437,7 +479,18 @@ Token Addresses:
         try:
             # First try to extract from formatted response
             if "{{'" in response:  # Check if response contains formatted parameters
-                if action == 'buy':
+                if action == 'ta':  # Add TA handling
+                    params_match = re.search(r"\{.*?\}", response)
+                    if params_match:
+                        params_str = params_match.group().replace("'", '"')
+                        params = json.loads(params_str)
+                        if 'token' in params and 'chain' in params:
+                            token = params['token'].upper() if not params['token'].startswith('0x') else params['token']
+                            command = f"/0x ta {token} {params['chain']}"
+                            if 'timeframe' in params:
+                                command += f" {params['timeframe']}"
+                            return command
+                elif action == 'buy':
                     return self._extract_buy_command(response)
                 elif action == 'sell':
                     return self._extract_sell_command(response)
@@ -466,7 +519,45 @@ Token Addresses:
                 return None
 
             # Fallback to natural language parsing
-            if action == 'analyze':
+            if action == 'ta':
+                response_lower = response.lower()
+                
+                # Remove 'ta', 'technical', 'analysis' words before searching for token
+                cleaned_response = response_lower.replace('ta ', '').replace('technical ', '').replace('analysis ', '')
+                
+                # Check for address first
+                address_match = re.search(r'0x[a-fA-F0-9]{40}', cleaned_response)
+                if address_match:
+                    token = address_match.group(0)
+                else:
+                    # Try to find token name
+                    token = next((token for token in self.web3_handler.TOKENS.keys() 
+                                if token.lower() in cleaned_response), None)
+                
+                if not token:
+                    return None
+                    
+                chain = next((chain for chain in self.web3_handler.CHAIN_INFO.keys() 
+                            if chain.lower() in response_lower), 'Base')
+                
+                command = f"/0x ta {token} {chain}"
+                
+                # Add timeframe if specified
+                timeframes = {
+                    '1h': '1h', '4h': '4h', '12h': '12h', '24h': '24h', 
+                    '7d': '7d', '30d': '30d', 'hour': '1h', 'day': '24h', 
+                    'week': '7d', 'month': '30d'
+                }
+                
+                for key, value in timeframes.items():
+                    if key in response_lower:
+                        command += f" {value}"
+                        break
+                else:
+                    command += " 24h"  # default timeframe
+                
+                return command
+            elif action == 'analyze':
                 contract_match = re.search(r'(0x[a-fA-F0-9]{40})', response)
                 chain_match = next((chain for chain in self.web3_handler.CHAIN_INFO.keys() 
                                   if chain.lower() in response.lower()), None)
@@ -615,7 +706,34 @@ Token Addresses:
             # Split command into parts for easier parsing
             parts = command.split()
             
-            if action == 'new_token':
+            if action == 'ta':
+                token = parts[2]
+                chain = parts[3]
+                timeframe = parts[4] if len(parts) > 4 else '24h'
+                
+                # Validate chain
+                if chain not in self.web3_handler.CHAIN_INFO:
+                    print(Fore.RED + f"Error: Chain {chain} not supported" + Style.RESET_ALL)
+                    return
+                
+                # Display token info
+                token_display = token
+                if token.startswith('0x'):
+                    # Try to find token name, but keep address if not found
+                    for name, addresses in self.web3_handler.TOKENS.items():
+                        if any(addr.lower() == token.lower() for addr in addresses.values()):
+                            token_display = f"{name} ({token})"
+                            break
+                
+                print(Fore.YELLOW + "\nProposed action:")
+                print(f"Perform technical analysis on {token_display}")
+                print(f"On chain: {chain}")
+                print(f"Timeframe: {timeframe}")
+                print(Style.RESET_ALL)
+                print("\nType 'yes' to confirm or anything else to cancel")
+                return
+            
+            elif action == 'new_token':
                 print("Initiating new token configuration form")
                 print("This will start an interactive process to add a new token")
                 print("The system will guide you through the required details")
@@ -914,18 +1032,19 @@ Token Addresses:
     def _extract_analyze_command(self, response: str) -> str:
         """Extract analyze command parameters from response"""
         try:
-            # Only proceed if this is explicitly an analyze request
-            if 'analyze' not in response.lower():
-                return None
-            
             # First try structured format
             if "contract':" in response or "'contract':" in response:
-                contract_match = re.search(r'contract\':\s*\'?(0x[a-fA-F0-9]+)\'?', response)
+                contract_match = re.search(r'contract\':\s*\'?(0x[a-fA-F0-9]{40})\'?', response)
                 chain_match = re.search(r'chain\':\s*\'?(\w+)\'?', response)
 
-                if all([contract_match, chain_match]):
-                    return f"/0x analyze {contract_match.group(1)} {chain_match.group(1)}"
-        
+                if contract_match and chain_match:
+                    # Ensure chain exists
+                    chain = chain_match.group(1)
+                    if chain not in self.web3_handler.CHAIN_INFO:
+                        print(f"Warning: Chain {chain} not supported")
+                        return None
+                    return f"/0x analyze {contract_match.group(1)} {chain}"
+    
             # Natural language parsing
             response_lower = response.lower()
             contract_address = None
@@ -936,17 +1055,19 @@ Token Addresses:
                 contract_address = address_match.group(0)
             else:
                 # Try to find contract from token list
-                for token in self.web3_handler.TOKENS:
+                for token, addresses in self.web3_handler.TOKENS.items():
                     if token.lower() in response_lower:
                         chain = next((chain for chain in self.web3_handler.CHAIN_INFO.keys() 
                                 if chain.lower() in response_lower), 'Base')
-                        contract_address = self.web3_handler.TOKENS[token].get(chain, 
-                                         self.web3_handler.TOKENS[token].get('Base'))
+                        contract_address = addresses.get(chain, addresses.get('Base'))
                         break
 
             if contract_address:
                 chain = next((chain for chain in self.web3_handler.CHAIN_INFO.keys() 
                         if chain.lower() in response_lower), 'Base')
+                if chain not in self.web3_handler.CHAIN_INFO:
+                    print(f"Warning: Chain {chain} not supported")
+                    return None
                 return f"/0x analyze {contract_address} {chain}"
 
             return None
@@ -999,4 +1120,47 @@ Token Addresses:
             if token_match:
                 return f"/0x forget token {token_match.group(1)}"
         except Exception:
+            return None
+
+    def _extract_ta_analyze_command(self, response: str) -> str:
+        """Extract technical analysis command parameters"""
+        try:
+            # First try structured format
+            if "{{'" in response:
+                params_match = re.search(r"\{.*?\}", response)
+                if params_match:
+                    params_str = params_match.group().replace("'", '"')
+                    params = json.loads(params_str)
+                    if 'token' in params and 'chain' in params:
+                        command = f"/0x ta {params['token']} {params['chain']}"
+                        if 'timeframe' in params:
+                            command += f" {params['timeframe']}"
+                        return command
+
+            # Natural language parsing
+            response_lower = response.lower()
+            token = next((token for token in self.web3_handler.TOKENS.keys() 
+                         if token.lower() in response_lower), None)
+            chain = next((chain for chain in self.web3_handler.CHAIN_INFO.keys() 
+                         if chain.lower() in response_lower), 'Base')
+            
+            if token:
+                command = f"/0x ta {token} {chain}"
+                timeframes = {
+                    '1h': '1h', '4h': '4h', '12h': '12h', '24h': '24h', 
+                    '7d': '7d', '30d': '30d', 'hour': '1h', 'day': '24h', 
+                    'week': '7d', 'month': '30d'
+                }
+                
+                for key, value in timeframes.items():
+                    if key in response_lower:
+                        command += f" {value}"
+                        break
+                
+                return command
+
+            return None
+
+        except Exception as e:
+            print(Fore.RED + f"Error extracting TA command: {str(e)}" + Style.RESET_ALL)
             return None 
