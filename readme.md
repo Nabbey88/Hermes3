@@ -1,4 +1,4 @@
-# H3 Web3 AI Agent
+# Hermes3 (H3)
 
 Advanced Web3 AI Agent featuring dynamic parsing and multi-chain support for sophisticated blockchain interactions and real-time analytics.
 
@@ -65,8 +65,8 @@ Note: Some system-specific modules (like `msvcrt` for Windows) are built-in and 
 ## Installation
 
 ```bash
-git clone https://github.com/arpahls/h3-web3-agent-01.git
-cd h3-web3-agent-01
+git clone https://github.com/arpahls/hermes3.git
+cd hermes3
 pip install -r requirements.txt
 ```
 
@@ -192,3 +192,4 @@ MIT License
 3. Commit your changes (`git commit -m 'Add amazing feature'`)
 4. Push to the branch (`git push origin feature/amazing-feature`)
 5. Open a Pull Request
+
