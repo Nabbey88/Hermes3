@@ -1,5 +1,5 @@
 flask==2.0.1
-flask-cors==3.0.10
+flask-cors==6.0.0
 web3==5.31.1
 eth-account==0.5.9
 eth-typing==2.3.0
