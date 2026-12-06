@@ -14,7 +14,7 @@ plotly==5.3.1
 ccxt==1.60.96
 python-binance==1.0.15
 ta==0.7.0
-scikit-learn==0.24.2
+scikit-learn==1.5.0
 tensorflow==2.6.0
 torch==1.9.0
 transformers==4.11.3
