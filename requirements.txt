@@ -15,7 +15,7 @@ ccxt==1.60.96
 python-binance==1.0.15
 ta==0.7.0
 scikit-learn==0.24.2
-tensorflow==2.6.0
+tensorflow==2.12.1
 torch==1.9.0
 transformers==4.11.3
 tweepy==4.14.0
