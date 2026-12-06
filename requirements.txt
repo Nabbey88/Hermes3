@@ -16,7 +16,7 @@ python-binance==1.0.15
 ta==0.7.0
 scikit-learn==0.24.2
 tensorflow==2.6.0
-torch==1.9.0
+torch==2.13.0
 transformers==4.11.3
 tweepy==4.14.0
 textblob==0.17.1
